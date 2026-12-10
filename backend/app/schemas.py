@@ -41,3 +41,27 @@ class AskResponse(BaseModel):
     generation_ms: float
     total_ms: float
     model: str
+
+
+class ExtractRequest(BaseModel):
+    document_id: int = Field(..., ge=1, description="ID du document à analyser")
+    max_chars: int = Field(default=12000, ge=1000, le=30000, description="Taille maximale du texte envoyé au LLM")
+
+
+class ExtractedDocumentData(BaseModel):
+    title: str = Field(..., description="Titre exact ou déduit du document")
+    document_type: str = Field(..., description="Type de document (article scientifique, rapport, contrat, CV, etc.)")
+    language: str = Field(..., description="Langue principale du document")
+    summary: str = Field(..., description="Résumé concis en 2 à 4 phrases")
+    key_points: list[str] = Field(..., description="3 à 6 points clés ou contributions principales")
+    entities: list[str] = Field(..., description="Auteurs, organisations, modèles ou technologies cités")
+    key_metrics: list[str] = Field(..., description="Chiffres, pourcentages ou résultats quantitatifs clés")
+
+
+class ExtractResponse(BaseModel):
+    document_id: int
+    filename: str
+    page_count: int
+    data: ExtractedDocumentData
+    extraction_ms: float
+    model: str

@@ -1,75 +1,76 @@
 # DocuSense
 
-Outil d'analyse documentaire (PDF) combinant recherche sémantique avec citations de pages et extraction de données structurées, propulsé par FastAPI, PostgreSQL (`pgvector`) et l'API Mistral.
+Plateforme **RAG (Retrieval-Augmented Generation)** locale et modulaire pour indexer des documents PDF, les interroger en langage naturel avec **citations exactes des pages**, mesurer les latences et en extraire des **données JSON structurées** validées par Pydantic.
 
-## Pourquoi ce projet
+## Architecture
 
-Dans beaucoup d'équipes (finance, conseil, ingénierie, juridique), une grande partie de l'information utile reste enfermée dans des PDF longs ou peu structurés. **DocuSense** pose une base propre pour :
+```text
+PDF Upload ──▶ pypdf (extraction par page + chunking 900 chars / overlap 150)
+                     │
+                     ▼
+             BAAI/bge-m3 (embeddings locaux multilingues, dim 1024)
+                     │
+                     ▼
+             PostgreSQL 16 + pgvector (Docker Compose)
+                     │
+          ┌──────────┴──────────┐
+          ▼                     ▼
+    POST /ask             POST /extract
+ (similarité cosinus    (Ollama Structured Outputs
+  top-k + Ollama         contrainte JSON Schema
+  mistral + citations)   + validation Pydantic)
+```
 
-- indexer des documents PDF en gardant la trace exacte des pages sources ;
-- interroger le contenu via une approche RAG (Retrieval-Augmented Generation) avec citations vérifiables ;
-- extraire des informations clés dans un format JSON structuré et exploitable.
+## Stack technique
 
-## État d'avancement (Commit initial)
+* **API Backend :** FastAPI, Uvicorn, Pydantic v2, HTTPX
+* **Base vectorielle :** PostgreSQL 16 + `pgvector` (Docker Compose)
+* **Ingestion PDF :** `pypdf` avec découpage par fenêtre glissante et conservation du numéro de page
+* **Embeddings :** `BAAI/bge-m3` via `sentence-transformers` (1024 dimensions, normalisés L2, 100 % local)
+* **Génération & Extraction :** Ollama (`mistral`) en local avec *Structured Outputs*
+* **Tests :** `pytest` + FastAPI `TestClient`
 
-Les fondations techniques du projet sont en place :
+## Endpoints disponibles
 
-- **Base de données vectorielle :** PostgreSQL 16 + extension `pgvector` configurée via Docker Compose (`document_chunks` avec vecteurs de dimension 1024 et index HNSW).
-- **Backend API :** squelette **FastAPI** avec gestion de configuration via `pydantic-settings`, connexion à la base et route `/health` opérationnelle.
-- **Sécurité & propreté :** séparation des secrets via `.env` (ignoré par Git) et modèle `.env.example`.
+| Méthode | Route | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Vérifie la connexion PostgreSQL et la présence de `pgvector` |
+| `POST` | `/documents/upload` | Parse un PDF, génère les embeddings `bge-m3` et indexe les chunks |
+| `GET` | `/documents` | Liste les documents indexés avec nombre de pages et de chunks |
+| `DELETE` | `/documents/{document_id}` | Supprime un document et ses chunks en cascade |
+| `POST` | `/ask` | Recherche vectorielle `top-k` + réponse sourcée `[fichier, p. X]` + latences (`retrieval_ms`, `generation_ms`, `total_ms`) |
+| `POST` | `/extract` | Extraction JSON structurée (`title`, `document_type`, `language`, `summary`, `key_points`, `entities`, `key_metrics`) |
 
-À venir : upload et découpage des PDF, génération des embeddings et réponses RAG via Mistral, extraction JSON structurée, interface utilisateur, tests automatisés (`pytest` / GitHub Actions) et déploiement.
-
-## Architecture actuelle
-
-Client / Swagger (/docs)
-        │
-        ▼
-FastAPI (backend/app/main.py)
-        │
-        ├──► Config (backend/app/config.py)  ──► lit .env
-        └──► PostgreSQL + pgvector (Docker)  ──► tables documents & document_chunks
-
-## Démarrage en local
+## Démarrage rapide
 
 ### 1. Prérequis
+* Docker Desktop
+* Python 3.12 (ex. environnement Conda `docusense`)
+* [Ollama](https://ollama.com/) avec le modèle `mistral`
 
-- **Docker Desktop** lancé sur la machine
-- **Python** (environnement virtuel `.venv` ou Conda)
-- Une **clé API Mistral**
+### 2. Lancer l'infrastructure et le LLM local
+```bash
+docker compose up -d
+ollama serve        # dans un onglet dédié
+ollama pull mistral # à faire une seule fois
+```
 
-### 2. Configurer les variables d'environnement
+### 3. Installer les dépendances et démarrer l'API
+```bash
+conda activate docusense
+pip install -r backend/requirements.txt
+python -m uvicorn app.main:app --app-dir backend --reload
+```
 
-cp .env.example .env
+Ouvrir Swagger UI sur `http://127.0.0.1:8000/docs`.
 
-Ouvre ensuite `.env` et renseigne ta clé `MISTRAL_API_KEY`.
+### 4. Lancer les tests
+```bash
+pytest -v
+```
 
-### 3. Lancer la base de données PostgreSQL + `pgvector`
+## Pistes d'évolution
 
-docker compose up -d db
-docker compose ps
-
-### 4. Installer les dépendances et lancer l'API
-
-.venv/bin/python -m pip install -r backend/requirements.txt
-.venv/bin/python -m uvicorn app.main:app --app-dir backend --reload
-
-- Santé de l'API : http://127.0.0.1:8000/health
-- Documentation interactive : http://127.0.0.1:8000/docs
-
-## Structure du dépôt
-
-docusense/
-├── backend/
-│   ├── app/
-│   │   ├── services/    # Logique métier à venir (parsing PDF, embeddings, RAG, extraction)
-│   │   ├── config.py    # Chargement des variables d'environnement
-│   │   ├── db.py        # Connexion PostgreSQL et initialisation du schéma SQL
-│   │   └── main.py      # Application FastAPI et routes
-│   ├── tests/           # Tests automatisés (à venir)
-│   └── requirements.txt
-├── frontend/            # Interface utilisateur (à venir)
-├── eval/                # Scripts d'évaluation et de mesure de latence (à venir)
-├── docker-compose.yml
-├── .env.example
-└── .gitignore
+* **Recherche hybride & reranking :** combiner BM25 + similarité vectorielle (RRF) puis reranker les passages (ex. Cross-Encoder) pour filtrer les sections peu informatives comme les bibliographies.
+* **Support OCR :** ajouter un fallback OCR pour les PDF scannés (actuellement rejetés proprement avec un code `422`).
+* **Évaluation RAG :** intégrer un jeu de questions/réponses de référence (MRR, Recall@k, fidélité des citations).

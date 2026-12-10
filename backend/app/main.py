@@ -1,8 +1,16 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from app.db import get_connection, init_db
-from app.schemas import AskRequest, AskResponse, DocumentItem, DocumentUploadResponse
+from app.schemas import (
+    AskRequest,
+    AskResponse,
+    DocumentItem,
+    DocumentUploadResponse,
+    ExtractRequest,
+    ExtractResponse,
+)
 from app.services.embeddings import get_embeddings
+from app.services.extractor import extract_structured_data
 from app.services.parser import extract_and_chunk_pdf
 from app.services.rag import ask_documents
 
@@ -16,7 +24,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="DocuSense API",
     description="Plateforme RAG avec citations et extraction JSON structurée",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -140,3 +148,16 @@ def ask_endpoint(payload: AskRequest):
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Erreur RAG / Ollama : {exc}") from exc
+
+
+@app.post("/extract", response_model=ExtractResponse)
+def extract_endpoint(payload: ExtractRequest):
+    try:
+        return extract_structured_data(
+            document_id=payload.document_id,
+            max_chars=payload.max_chars,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Erreur extraction / Ollama : {exc}") from exc
