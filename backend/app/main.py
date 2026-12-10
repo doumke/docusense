@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from app.db import get_connection, init_db
-from app.schemas import DocumentItem, DocumentUploadResponse
+from app.schemas import AskRequest, AskResponse, DocumentItem, DocumentUploadResponse
 from app.services.embeddings import get_embeddings
 from app.services.parser import extract_and_chunk_pdf
+from app.services.rag import ask_documents
 
 
 @asynccontextmanager
@@ -15,7 +16,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="DocuSense API",
     description="Plateforme RAG avec citations et extraction JSON structurée",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
@@ -127,3 +128,15 @@ def delete_document(document_id: int):
         raise HTTPException(status_code=404, detail="Document introuvable.")
 
     return {"status": "deleted", "id": document_id}
+
+
+@app.post("/ask", response_model=AskResponse)
+def ask_endpoint(payload: AskRequest):
+    try:
+        return ask_documents(
+            question=payload.question,
+            top_k=payload.top_k,
+            document_id=payload.document_id,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Erreur RAG / Ollama : {exc}") from exc
